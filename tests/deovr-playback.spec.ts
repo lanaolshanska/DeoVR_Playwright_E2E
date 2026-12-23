@@ -10,18 +10,18 @@ interface VideoCandidate {
 
 const TIME_FORMAT_RE = /^\d{1,2}:\d{2}(:\d{2})?$/;
 
-function parseTimeToSeconds(text: string): number {
+const parseTimeToSeconds = (text: string): number => {
   return text.split(':').reduce((total, part) => total * 60 + Number(part), 0);
-}
+};
 
-function findTitleLinkElement(art: Element): HTMLAnchorElement | undefined {
+const findTitleLinkElement = (art: Element): HTMLAnchorElement | undefined => {
   return Array.from(art.querySelectorAll('a')).find((a) => {
     const href = a.getAttribute('href') || '';
     return /^\/[a-zA-Z0-9]+$/.test(href) && (a.textContent || '').trim().length > 0;
   }) as HTMLAnchorElement | undefined;
-}
+};
 
-async function collectTitleHrefs(cards: Locator): Promise<(string | null)[]> {
+const collectTitleHrefs = async (cards: Locator): Promise<(string | null)[]> => {
   return cards.evaluateAll((articles, findTitleLinkSrc) => {
     const findTitleLink = new Function(`return (${findTitleLinkSrc});`)() as (art: Element) => HTMLAnchorElement | undefined;
     return articles.map((art) => {
@@ -29,9 +29,9 @@ async function collectTitleHrefs(cards: Locator): Promise<(string | null)[]> {
       return titleLink ? titleLink.getAttribute('href') : null;
     });
   }, findTitleLinkElement.toString());
-}
+};
 
-async function waitForStableFeed(cards: Locator): Promise<void> {
+const waitForStableFeed = async (cards: Locator): Promise<void> => {
   const page = cards.page();
   let previous = await collectTitleHrefs(cards);
   for (let attempt = 0; attempt < 6; attempt++) {
@@ -41,9 +41,9 @@ async function waitForStableFeed(cards: Locator): Promise<void> {
     if (isStable) return;
     previous = current;
   }
-}
+};
 
-async function collectEligibleCandidates(cards: Locator): Promise<VideoCandidate[]> {
+const collectEligibleCandidates = async (cards: Locator): Promise<VideoCandidate[]> => {
   const candidates: VideoCandidate[] = await cards.evaluateAll((articles) =>
     articles.map((art, index) => {
       const rects = art.getClientRects();
@@ -72,9 +72,9 @@ async function collectEligibleCandidates(cards: Locator): Promise<VideoCandidate
   );
 
   return candidates.filter((c) => c.isVisible && c.title && c.href && !c.isPremium);
-}
+};
 
-async function findEligibleVideo(cards: Locator): Promise<VideoCandidate> {
+const findEligibleVideo = async (cards: Locator): Promise<VideoCandidate> => {
   const page = cards.page();
   await expect(cards.first(), 'Expected at least one video card to render on the For You feed').toBeVisible();
 
@@ -95,9 +95,9 @@ async function findEligibleVideo(cards: Locator): Promise<VideoCandidate> {
 
   const chosenIndex = Math.floor(Math.random() * eligible.length);
   return eligible[chosenIndex];
-}
+};
 
-async function selectAndOpenVideo(cards: Locator): Promise<VideoCandidate> {
+const selectAndOpenVideo = async (cards: Locator): Promise<VideoCandidate> => {
   const page = cards.page();
   const maxAttempts = 4;
   let lastError: unknown;
@@ -123,7 +123,7 @@ async function selectAndOpenVideo(cards: Locator): Promise<VideoCandidate> {
   }
 
   throw lastError;
-}
+};
 
 test('unauthenticated user plays a video via For You Videos page', async ({ page }) => {
   // 1. Unauthenticated visit to the homepage.
