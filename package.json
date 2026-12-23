@@ -1,0 +1,17 @@
+{
+  "name": "deovr-playback-test",
+  "version": "1.0.0",
+  "description": "Autonomous Playwright E2E test: unauthenticated visitor browses DeoVR, picks a random non-premium video, and verifies playback start/stop.",
+  "scripts": {
+    "test": "playwright test",
+    "test:headless": "cross-env HEADLESS=1 playwright test"
+  },
+  "license": "ISC",
+  "type": "commonjs",
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^22.10.0",
+    "cross-env": "^10.1.0",
+    "typescript": "^5.7.0"
+  }
+}
