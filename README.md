@@ -24,8 +24,8 @@ available, scrolling the feed if none are found at first.
 
 ```bash
 # 1. Clone the repo
-git clone <this-repo-url>
-cd deovr-playback-test
+git clone https://github.com/lanaolshanska/DeoVR_Playwright_E2E.git
+cd DeoVR_Playwright_E2E
 
 # 2. Install dependencies
 npm install

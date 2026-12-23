@@ -8,7 +8,7 @@ export default defineConfig({
   },
   fullyParallel: false,
   retries: 1,
-  reporter: [['list']],
+  reporter: [['list'], ['html', { open: 'never' }]],
   use: {
     baseURL: 'https://deovr.com',
     headless: process.env.HEADLESS === '1',

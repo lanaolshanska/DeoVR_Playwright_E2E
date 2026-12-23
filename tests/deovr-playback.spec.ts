@@ -8,6 +8,41 @@ interface VideoCandidate {
   isPremium: boolean;
 }
 
+const TIME_FORMAT_RE = /^\d{1,2}:\d{2}(:\d{2})?$/;
+
+function parseTimeToSeconds(text: string): number {
+  return text.split(':').reduce((total, part) => total * 60 + Number(part), 0);
+}
+
+function findTitleLinkElement(art: Element): HTMLAnchorElement | undefined {
+  return Array.from(art.querySelectorAll('a')).find((a) => {
+    const href = a.getAttribute('href') || '';
+    return /^\/[a-zA-Z0-9]+$/.test(href) && (a.textContent || '').trim().length > 0;
+  }) as HTMLAnchorElement | undefined;
+}
+
+async function collectTitleHrefs(cards: Locator): Promise<(string | null)[]> {
+  return cards.evaluateAll((articles, findTitleLinkSrc) => {
+    const findTitleLink = new Function(`return (${findTitleLinkSrc});`)() as (art: Element) => HTMLAnchorElement | undefined;
+    return articles.map((art) => {
+      const titleLink = findTitleLink(art);
+      return titleLink ? titleLink.getAttribute('href') : null;
+    });
+  }, findTitleLinkElement.toString());
+}
+
+async function waitForStableFeed(cards: Locator): Promise<void> {
+  const page = cards.page();
+  let previous = await collectTitleHrefs(cards);
+  for (let attempt = 0; attempt < 6; attempt++) {
+    await page.waitForTimeout(700);
+    const current = await collectTitleHrefs(cards);
+    const isStable = current.length === previous.length && current.every((href, i) => href === previous[i]);
+    if (isStable) return;
+    previous = current;
+  }
+}
+
 async function collectEligibleCandidates(cards: Locator): Promise<VideoCandidate[]> {
   const candidates: VideoCandidate[] = await cards.evaluateAll((articles) =>
     articles.map((art, index) => {
@@ -62,7 +97,35 @@ async function findEligibleVideo(cards: Locator): Promise<VideoCandidate> {
   return eligible[chosenIndex];
 }
 
-test('unauthenticated visitor plays a video via For You Videos page', async ({ page }) => {
+async function selectAndOpenVideo(cards: Locator): Promise<VideoCandidate> {
+  const page = cards.page();
+  const maxAttempts = 4;
+  let lastError: unknown;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    await waitForStableFeed(cards);
+    const chosen = await findEligibleVideo(cards);
+    console.log(`Attempt ${attempt}: selected video "${chosen.title}" -> ${chosen.href}`);
+
+    const chosenTitleLink = cards
+      .nth(chosen.index)
+      .locator(`a[href="${chosen.href}"]`)
+      .filter({ hasText: chosen.title! })
+      .first();
+
+    try {
+      await chosenTitleLink.click({ timeout: 8_000 });
+      return chosen;
+    } catch (error) {
+      lastError = error;
+      console.log(`Attempt ${attempt} failed to open "${chosen.title}" (feed likely re-rendered); retrying...`);
+    }
+  }
+
+  throw lastError;
+}
+
+test('unauthenticated user plays a video via For You Videos page', async ({ page }) => {
   // 1. Unauthenticated visit to the homepage.
   await page.goto('/', { waitUntil: 'domcontentloaded' });
   await expect(page, 'Homepage should load without redirecting to a login page').not.toHaveURL(/login|signin/i);
@@ -85,16 +148,11 @@ test('unauthenticated visitor plays a video via For You Videos page', async ({ p
     'Expected the For You feed heading to become visible',
   ).toBeVisible();
 
-  // 4. Find a visible, non-Premium video card and pick one at random.
+  // 4. Find a visible, non-Premium video card, pick one at random, and open it
   const cards = page.locator('article');
-  const chosen = await findEligibleVideo(cards);
-  console.log(`Selected video: "${chosen.title}" -> ${chosen.href}`);
+  const chosen = await selectAndOpenVideo(cards);
 
-  const chosenCard = cards.nth(chosen.index);
-  const chosenTitleLink = chosenCard.locator(`a[href="${chosen.href}"]`).filter({ hasText: chosen.title! });
-
-  // 5. Open the selected video's detail page and verify identity.
-  await chosenTitleLink.click();
+  // 5. Verify we landed on the selected video's detail page.
   await expect(
     page,
     `Expected to navigate to the selected video's detail page (${chosen.href})`,
@@ -124,25 +182,36 @@ test('unauthenticated visitor plays a video via For You Videos page', async ({ p
     'Expected the play/pause toggle to report "Pause" after starting playback',
   ).toHaveAttribute('title', 'Pause');
 
-  const timeAtStart = await timeDisplay.textContent();
-  await expect
-    .poll(async () => await timeDisplay.textContent(), {
-      message: 'Expected the player time display to advance after starting playback, but it did not change',
-      timeout: 20_000,
-    })
-    .not.toBe(timeAtStart);
+  await expect(
+    timeDisplay,
+    'Expected the elapsed-time counter to show a valid time value right after starting playback',
+  ).toHaveText(TIME_FORMAT_RE);
+  const startText = await timeDisplay.textContent();
+  expect(
+    startText && TIME_FORMAT_RE.test(startText),
+    `Expected a well-formed time value right after starting playback, but got: ${JSON.stringify(startText)}`,
+  ).toBe(true);
+  const secondsAtStart = parseTimeToSeconds(startText!);
 
-  // 7. Click the same toggle control again and verify playback stops.
+  await expect
+    .poll(
+      async () => {
+        const text = await timeDisplay.textContent();
+        return text && TIME_FORMAT_RE.test(text) ? parseTimeToSeconds(text) : null;
+      },
+      {
+        message: 'Expected the player time display to advance past its starting position after starting playback',
+        timeout: 20_000,
+      },
+    )
+    .toBeGreaterThan(secondsAtStart);
+
+  // 7. Click directly on the video/player area and verify playback stops.
   const playerOverlay = page.locator('[data-testid="player-overlay"]');
-  await expect(playerOverlay, 'Expected the player overlay to be visible before revealing controls').toBeVisible();
+  await expect(playerOverlay, 'Expected the player overlay to be visible before clicking to pause').toBeVisible();
   const playerBox = await playerOverlay.boundingBox();
-  expect(playerBox, 'Expected the player overlay to report a bounding box for hover-reveal').not.toBeNull();
-  // The controls auto-hide after inactivity; move the mouse twice (two distinct
-  // positions) so the player registers real pointer movement and reveals the toggle.
-  await page.mouse.move(playerBox!.x + playerBox!.width / 2, playerBox!.y + playerBox!.height / 2);
-  await page.mouse.move(playerBox!.x + playerBox!.width / 2 + 5, playerBox!.y + playerBox!.height / 2 + 5);
-  await expect(toggleButton, 'Expected the play/pause toggle to be visible again after mouse movement').toBeVisible();
-  await toggleButton.click();
+  expect(playerBox, 'Expected the player overlay to report a bounding box to click on').not.toBeNull();
+  await page.mouse.click(playerBox!.x + playerBox!.width / 2, playerBox!.y + playerBox!.height / 2);
 
   await expect(
     toggleButton,
@@ -153,10 +222,16 @@ test('unauthenticated visitor plays a video via For You Videos page', async ({ p
   // a frame or two before the time-display render loop actually halts.
   await page.waitForTimeout(500);
 
-  // Sample the time display a few times over a short, bounded window and confirm playback position is no longer advancing.
+  // Sample the time display a few times over a short, bounded window and confirm
+  // playback position is no longer advancing.
   const samples: string[] = [];
   for (let i = 0; i < 4; i++) {
-    samples.push((await timeDisplay.textContent()) ?? '');
+    const text = await timeDisplay.textContent();
+    expect(
+      text,
+      `Expected a non-empty, well-formed time value while sampling for pause, but got: ${JSON.stringify(text)}`,
+    ).toMatch(TIME_FORMAT_RE);
+    samples.push(text!);
     await page.waitForTimeout(600);
   }
   const allSame = samples.every((s) => s === samples[0]);
